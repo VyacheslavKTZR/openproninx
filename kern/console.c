@@ -25,26 +25,28 @@ static void consputc_raw(int);
 
 static volatile int panicked;
 
+/* The console keeps one global switch that says whether printf (and the
+ * log helpers) must hold tty_lock while they emit. */
 static struct {
-  int locking;
-} cons;
+  int serialised;
+} console_state;
 
 static void cons_put(int c, void *arg __unused) {
   consputc_raw(c);
 }
 
 int vprintf(const char *fmt, va_list ap) {
-  int locking, n;
+  int held, n;
 
   if (fmt == 0)
     panic("null fmt");
-  locking = cons.locking;
-  if (locking)
+  held = console_state.serialised;
+  if (held)
     mtx_enter(&tty_lock);
   n = kvprintf(fmt, cons_put, 0, ap);
   console_said += (uint64_t)n;
   console_flush();
-  if (locking)
+  if (held)
     mtx_leave(&tty_lock);
   return n;
 }
@@ -78,7 +80,7 @@ void panic(const char *fmt, ...) {
     }
     again = 1;
   }
-  cons.locking = 0;
+  console_state.serialised = 0;
   if (!again)
     lapic_halt_others();
   va_start(ap, fmt);
@@ -477,18 +479,18 @@ static void consputc_raw(int c) {
   vtputc(&vts[0], c);
 }
 
-void console_drop_lock(void) { cons.locking = 0; }
+void console_drop_lock(void) { console_state.serialised = 0; }
 
 int log_enter(void) {
-  int locking = cons.locking;
+  int held = console_state.serialised;
 
-  if (locking)
+  if (held)
     mtx_enter(&tty_lock);
-  return locking;
+  return held;
 }
 
-void log_leave(int locking) {
-  if (locking)
+void log_leave(int held) {
+  if (held)
     mtx_leave(&tty_lock);
 }
 
@@ -1754,7 +1756,7 @@ void console_enable_input(void) {
   console_sysctl();
   console_choose();
   cn_tp = &vts[consvt].tty;
-  cons.locking = 1;
+  console_state.serialised = 1;
 
   devfs_add("console", FNU_TYPE_DEVICE, CONSOLE, -1, 0666);
   devfs_add("ptm", FNU_TYPE_DEVICE, PTM, 0, 0666);

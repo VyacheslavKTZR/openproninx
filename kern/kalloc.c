@@ -13,19 +13,23 @@ static void contig_reserve(void);
 static void bufmem_reserve(void);
 extern char end[];
 
-struct run {
-  struct run *next;
+/* Free pages live on one of two singly-linked lists. low_head keeps the
+ * pages below the 4 GiB line that legacy DMA engines can still address,
+ * high_head keeps everything above it. locked stays clear while page_init
+ * hands the boot pages over, when only one cpu is running. */
+struct freepage {
+  struct freepage *next;
 };
 
 struct {
   struct mutex lock;
-  int use_lock;
-  struct run *freelist;
-  struct run *lowlist;
-  int nfree;
-} kmem;
+  int locked;
+  struct freepage *high_head;
+  struct freepage *low_head;
+  int free_pages;
+} page_pool;
 
-int kalloc_nfree(void) { return kmem.nfree; }
+int kalloc_nfree(void) { return page_pool.free_pages; }
 
 static uintptr_t phys_temporary_top;
 uintptr_t phys_top;
@@ -313,11 +317,11 @@ static uint64_t ram_run_end(uint64_t p) {
 
 uint64_t get_total_ram(void) { return ram_bytes; }
 
-uint64_t get_free_ram(void) { return (uint64_t)kmem.nfree * PGSIZE; }
+uint64_t get_free_ram(void) { return (uint64_t)page_pool.free_pages * PGSIZE; }
 
 void page_init(void *vstart) {
-  mtx_init(&kmem.lock, "kmem");
-  kmem.use_lock = 0;
+  mtx_init(&page_pool.lock, "kmem");
+  page_pool.locked = 0;
   detect_memory();
   phys_temporary_top = PGROUNDUP((uintptr_t)V2P(vstart));
   carve_msgbuf();
@@ -338,7 +342,7 @@ void page_init(void *vstart) {
     panic("page_init: the kernel ends past the loader's map");
   carve_boot_tables(end_phys, phys_temporary_top);
   free_uncarved(end_phys, phys_temporary_top);
-  if (kmem.nfree == 0)
+  if (page_pool.free_pages == 0)
     panic("page_init: no free memory next to the kernel");
 }
 
@@ -495,87 +499,93 @@ void page_init_rest(void) {
     if (lo < hi)
       free_uncarved(lo, hi);
   }
-  kmem.use_lock = 1;
+  page_pool.locked = 1;
   printf("KMEM: %u MB free\n", (uint)(get_free_ram() / (1024 * 1024)));
 }
 
+/* Return a page-aligned range to the pool, one page at a time. */
 void page_free_range(void *vstart, void *vend) {
-  char *p;
-  p = (char *)PGROUNDUP((uintptr_t)vstart);
-  for (; p + PGSIZE <= (char *)vend; p += PGSIZE) {
-    page_free(p);
-  }
+  char *at = (char *)PGROUNDUP((uintptr_t)vstart);
+
+  for (; at + PGSIZE <= (char *)vend; at += PGSIZE)
+    page_free(at);
 }
 
+/* Put one page on the list that matches where it sits physically: below
+ * the 4 GiB line it goes to low_head, above it to high_head. */
 void page_free(char *v) {
-  struct run *r;
+  struct freepage *fp;
 
   if ((uintptr_t)v % PGSIZE || V2P(v) < V2P(end) || V2P(v) >= phys_top) {
     printf("page_free: failed for %p\n", v);
     panic("page_free");
   }
 
-  if (kmem.use_lock) {
-    mtx_enter(&kmem.lock);
-  }
-  r = (struct run *)v;
+  if (page_pool.locked)
+    mtx_enter(&page_pool.lock);
+  fp = (struct freepage *)v;
   if (V2P(v) < 0x100000000ULL) {
-    r->next = kmem.lowlist;
-    kmem.lowlist = r;
+    fp->next = page_pool.low_head;
+    page_pool.low_head = fp;
   } else {
-    r->next = kmem.freelist;
-    kmem.freelist = r;
+    fp->next = page_pool.high_head;
+    page_pool.high_head = fp;
   }
-  kmem.nfree++;
-  if (kmem.use_lock) {
-    mtx_leave(&kmem.lock);
-  }
+  page_pool.free_pages++;
+  if (page_pool.locked)
+    mtx_leave(&page_pool.lock);
 }
 
-static int freelist_sane(struct run *r) {
-  uintptr_t va = (uintptr_t)r;
+/* A link is usable only if it is page-aligned, inside the direct map and
+ * within real ram; anything else means a wild write tore the list. */
+static int entry_ok(struct freepage *fp) {
+  uintptr_t va = (uintptr_t)fp;
 
   if (va % PGSIZE || va < DMAP_BASE)
     return 0;
-  return V2P(r) >= V2P(end) && V2P(r) < phys_top;
+  return V2P(fp) >= V2P(end) && V2P(fp) < phys_top;
 }
 
-static char *take(struct run **list) {
-  struct run *r = *list;
+/* Pop the head of a list after checking that its successor is still a
+ * valid page, so a torn list cannot send the walker off the rails. */
+static char *detach(struct freepage **list) {
+  struct freepage *fp = *list;
 
-  if (r) {
-    if (r->next != 0 && !freelist_sane(r->next)) {
-      printf("page_alloc: free list damaged at %p, link %p\n", r, r->next);
+  if (fp) {
+    if (fp->next != 0 && !entry_ok(fp->next)) {
+      printf("page_alloc: free list damaged at %p, link %p\n", fp, fp->next);
       panic("page_alloc");
     }
-    *list = r->next;
-    kmem.nfree--;
+    *list = fp->next;
+    page_pool.free_pages--;
   }
-  return (char *)r;
+  return (char *)fp;
 }
 
-// last pages: page daemon. few above: kernel. processes get none
+/* The daemon and the kernel keep a few pages back for themselves; a user
+ * process is refused once the pool falls to its reserve. The reserves
+ * only bite after the daemon is running; until then the boot may drain
+ * the pool. */
 int page_reserve_daemon = 4, page_reserve_kernel = 8;
 struct proc *page_daemon;
 
-// reserves hold once the daemon runs; before that the boot eats everything
 static char *page_take(int user) {
   int guard = page_daemon != 0 && curproc != page_daemon;
   char *p;
 
-  if (kmem.use_lock)
-    mtx_enter(&kmem.lock);
-  if (guard &&
-      kmem.nfree <= (user ? page_reserve_kernel : page_reserve_daemon)) {
-    if (kmem.use_lock)
-      mtx_leave(&kmem.lock);
+  if (page_pool.locked)
+    mtx_enter(&page_pool.lock);
+  if (guard && page_pool.free_pages <=
+      (user ? page_reserve_kernel : page_reserve_daemon)) {
+    if (page_pool.locked)
+      mtx_leave(&page_pool.lock);
     return 0;
   }
-  p = take(&kmem.freelist);
+  p = detach(&page_pool.high_head);
   if (p == 0)
-    p = take(&kmem.lowlist);
-  if (kmem.use_lock)
-    mtx_leave(&kmem.lock);
+    p = detach(&page_pool.low_head);
+  if (page_pool.locked)
+    mtx_leave(&page_pool.lock);
   return p;
 }
 
@@ -583,10 +593,11 @@ char *page_alloc(void) { return page_take(0); }
 
 char *page_alloc_user(void) { return page_take(1); }
 
-// HIBERNATE
-static void map_list(struct run *r, uint8_t *map, uint64_t pages) {
-  for (; r != 0; r = r->next) {
-    uint64_t pg = V2P(r) / PGSIZE;
+/* HIBERNATE */
+/* Mark a bit for every free page in the list that lies in [0, pages). */
+static void map_list(struct freepage *fp, uint8_t *map, uint64_t pages) {
+  for (; fp != 0; fp = fp->next) {
+    uint64_t pg = V2P(fp) / PGSIZE;
 
     if (pg < pages)
       map[pg / 8] |= (uint8_t)(1 << (pg % 8));
@@ -595,86 +606,90 @@ static void map_list(struct run *r, uint8_t *map, uint64_t pages) {
 
 void kalloc_freemap(uint8_t *map, uint64_t pages) {
   memset(map, 0, (pages + 7) / 8);
-  if (kmem.use_lock)
-    mtx_enter(&kmem.lock);
-  map_list(kmem.freelist, map, pages);
-  map_list(kmem.lowlist, map, pages);
-  if (kmem.use_lock)
-    mtx_leave(&kmem.lock);
+  if (page_pool.locked)
+    mtx_enter(&page_pool.lock);
+  map_list(page_pool.high_head, map, pages);
+  map_list(page_pool.low_head, map, pages);
+  if (page_pool.locked)
+    mtx_leave(&page_pool.lock);
 }
 
 void kalloc_rebuild(const uint8_t *map, uint64_t pages) {
   uint64_t pg;
 
-  if (kmem.use_lock)
-    mtx_enter(&kmem.lock);
-  kmem.freelist = kmem.lowlist = 0;
-  kmem.nfree = 0;
+  if (page_pool.locked)
+    mtx_enter(&page_pool.lock);
+  page_pool.high_head = page_pool.low_head = 0;
+  page_pool.free_pages = 0;
   for (pg = pages; pg-- > 0;) {
-    struct run *r;
+    struct freepage *fp;
 
     if (!(map[pg / 8] & (1 << (pg % 8))))
       continue;
-    r = (struct run *)P2V(pg * PGSIZE);
+    fp = (struct freepage *)P2V(pg * PGSIZE);
     if (pg * PGSIZE < 0x100000000ULL) {
-      r->next = kmem.lowlist;
-      kmem.lowlist = r;
+      fp->next = page_pool.low_head;
+      page_pool.low_head = fp;
     } else {
-      r->next = kmem.freelist;
-      kmem.freelist = r;
+      fp->next = page_pool.high_head;
+      page_pool.high_head = fp;
     }
-    kmem.nfree++;
+    page_pool.free_pages++;
   }
-  if (kmem.use_lock)
-    mtx_leave(&kmem.lock);
+  if (page_pool.locked)
+    mtx_leave(&page_pool.lock);
 }
 
-static int in_run(struct run *r, uint64_t lo, uint64_t hi) {
-  return V2P(r) >= lo && V2P(r) < hi;
+/* Is this page's physical address inside [lo, hi)? */
+static int in_span(struct freepage *fp, uint64_t lo, uint64_t hi) {
+  return V2P(fp) >= lo && V2P(fp) < hi;
 }
 
-static uint64_t count_run(struct run *r, uint64_t lo, uint64_t hi) {
+/* How many pages of the list fall inside [lo, hi)? */
+static uint64_t count_span(struct freepage *fp, uint64_t lo, uint64_t hi) {
   uint64_t n = 0;
 
-  for (; r != 0; r = r->next)
-    n += in_run(r, lo, hi);
+  for (; fp != 0; fp = fp->next)
+    n += in_span(fp, lo, hi);
   return n;
 }
 
-static void unlink_run(struct run **pp, uint64_t lo, uint64_t hi) {
+/* Drop every page of the list that lies inside [lo, hi). */
+static void unlink_span(struct freepage **pp, uint64_t lo, uint64_t hi) {
   while (*pp != 0)
-    if (in_run(*pp, lo, hi)) {
+    if (in_span(*pp, lo, hi)) {
       *pp = (*pp)->next;
-      kmem.nfree--;
+      page_pool.free_pages--;
     } else
       pp = &(*pp)->next;
 }
 
-// take the run at once or something else grabs it
+/* Claim a physical span only when the whole of it is still free, so that
+ * nobody can grab part of it while we are between lists. */
 int kalloc_claim(uint64_t pa, uint64_t npages) {
   uint64_t hi = pa + npages * PGSIZE;
   int r = -1;
 
-  if (kmem.use_lock)
-    mtx_enter(&kmem.lock);
-  if (count_run(kmem.freelist, pa, hi) + count_run(kmem.lowlist, pa, hi) ==
+  if (page_pool.locked)
+    mtx_enter(&page_pool.lock);
+  if (count_span(page_pool.high_head, pa, hi) + count_span(page_pool.low_head, pa, hi) ==
       npages) {
-    unlink_run(&kmem.freelist, pa, hi);
-    unlink_run(&kmem.lowlist, pa, hi);
+    unlink_span(&page_pool.high_head, pa, hi);
+    unlink_span(&page_pool.low_head, pa, hi);
     r = 0;
   }
-  if (kmem.use_lock)
-    mtx_leave(&kmem.lock);
+  if (page_pool.locked)
+    mtx_leave(&page_pool.lock);
   return r;
 }
 
 char *kalloc_low(void) {
   char *p;
 
-  if (kmem.use_lock)
-    mtx_enter(&kmem.lock);
-  p = take(&kmem.lowlist);
-  if (kmem.use_lock)
-    mtx_leave(&kmem.lock);
+  if (page_pool.locked)
+    mtx_enter(&page_pool.lock);
+  p = detach(&page_pool.low_head);
+  if (page_pool.locked)
+    mtx_leave(&page_pool.lock);
   return p;
 }

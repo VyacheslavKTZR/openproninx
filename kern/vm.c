@@ -158,22 +158,24 @@ pte_t *__noinline hat_pte(pte_t *pgdir, const void *va,
   return do_walk(pgdir, va, alloc, 4, 1);
 }
 
+/* Map size bytes at physical pa, page by page, into the page table at va.
+ * Refuses to touch an entry that is already present. */
 static int __noinline hat_map(pte_t *pgdir, void *va, uint size,
                                               uintptr_t pa, pte_t perm) {
-  char *a, *last;
-  pte_t *pte;
+  char *at, *stop;
+  pte_t *slot;
 
-  a = (char *)PGROUNDDOWN((uintptr_t)va);
-  last = (char *)PGROUNDDOWN(((uintptr_t)va) + size - 1);
+  at = (char *)PGROUNDDOWN((uintptr_t)va);
+  stop = (char *)PGROUNDDOWN(((uintptr_t)va) + size - 1);
   for (;;) {
-    if ((pte = hat_pte(pgdir, a, 1)) == 0)
+    if ((slot = hat_pte(pgdir, at, 1)) == 0)
       return -1;
-    if (*pte & PTE_P)
+    if (*slot & PTE_P)
       panic("remap");
-    *pte = pa | perm | PTE_P;
-    if (a == last)
+    *slot = pa | perm | PTE_P;
+    if (at == stop)
       break;
-    a += PGSIZE;
+    at += PGSIZE;
     pa += PGSIZE;
   }
   return 0;
@@ -497,57 +499,55 @@ static int own_space(pte_t *pgdir, uintptr_t va, size_t len) {
 }
 
 int copyout(pte_t *pgdir, uintptr_t va, void *p, size_t len) {
-  char *buf, *pa0;
-  size_t n;
-  uintptr_t va0;
+  char *src = (char *)p, *page;
+  size_t chunk;
+  uintptr_t pg;
 
   if (own_space(pgdir, va, len))
     return copy_user((void *)va, p, len, &curproc->pcb_onfault) == 0 ? 0 : -1;
-  buf = (char *)p;
   while (len > 0) {
-    va0 = (uintptr_t)PGROUNDDOWN(va);
-    pa0 = uva_kva_write(pgdir, (char *)va0);
-    if (pa0 == 0)
+    pg = (uintptr_t)PGROUNDDOWN(va);
+    page = uva_kva_write(pgdir, (char *)pg);
+    if (page == 0)
       return -1;
-    n = PGSIZE - (va - va0);
-    if (n > len)
-      n = len;
-    memmove(pa0 + (va - va0), buf, n);
-    len -= n;
-    buf += n;
-    va = va0 + PGSIZE;
+    chunk = PGSIZE - (va - pg);
+    if (chunk > len)
+      chunk = len;
+    memmove(page + (va - pg), src, chunk);
+    len -= chunk;
+    src += chunk;
+    va = pg + PGSIZE;
   }
   return 0;
 }
 
 int copyin(pte_t *pgdir, void *p, uintptr_t va, size_t len) {
-  char *buf, *pa0;
-  size_t n;
-  uintptr_t va0;
+  char *dst = (char *)p, *page;
+  size_t chunk;
+  uintptr_t pg;
 
   if (own_space(pgdir, va, len))
     return copy_user(p, (void *)va, len, &curproc->pcb_onfault) == 0 ? 0 : -1;
-  buf = (char *)p;
   while (len > 0) {
-    va0 = (uintptr_t)PGROUNDDOWN(va);
-    pa0 = uva_kva(pgdir, (char *)va0);
-    if (pa0 == 0)
+    pg = (uintptr_t)PGROUNDDOWN(va);
+    page = uva_kva(pgdir, (char *)pg);
+    if (page == 0)
       return -1;
-    n = PGSIZE - (va - va0);
-    if (n > len)
-      n = len;
-    memmove(buf, pa0 + (va - va0), n);
-    len -= n;
-    buf += n;
-    va = va0 + PGSIZE;
+    chunk = PGSIZE - (va - pg);
+    if (chunk > len)
+      chunk = len;
+    memmove(dst, page + (va - pg), chunk);
+    len -= chunk;
+    dst += chunk;
+    va = pg + PGSIZE;
   }
   return 0;
 }
 
 int copyinstr(pte_t *pgdir, char *buf, uintptr_t va, size_t len, size_t *done) {
-  size_t got = 0, n;
-  uintptr_t va0;
-  char *pa0;
+  size_t got = 0, off;
+  uintptr_t pg;
+  char *page;
 
   if (own_space(pgdir, va, 1))
     return copy_user_str(buf, (const char *)va,
@@ -555,11 +555,11 @@ int copyinstr(pte_t *pgdir, char *buf, uintptr_t va, size_t len, size_t *done) {
                          &curproc->pcb_onfault);
 
   while (got < len) {
-    va0 = (uintptr_t)PGROUNDDOWN(va);
-    if ((pa0 = uva_kva(pgdir, (char *)va0)) == 0)
+    pg = (uintptr_t)PGROUNDDOWN(va);
+    if ((page = uva_kva(pgdir, (char *)pg)) == 0)
       return FNU_ERR_FAULT;
-    for (n = va - va0; n < PGSIZE && got < len; n++, va++)
-      if ((buf[got++] = pa0[n]) == 0) {
+    for (off = va - pg; off < PGSIZE && got < len; off++, va++)
+      if ((buf[got++] = page[off]) == 0) {
         if (done != 0)
           *done = got;
         return 0;
