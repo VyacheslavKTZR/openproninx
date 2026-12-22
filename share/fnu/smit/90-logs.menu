@@ -1,0 +1,13 @@
+menu logs
+title Logs
+
+item Show the system log
+view /var/log/messages
+
+item Show the authentication log
+view /var/log/authlog
+
+item Show the log of a service
+ask Name [Service name]
+run services log {Name}
+endmenu

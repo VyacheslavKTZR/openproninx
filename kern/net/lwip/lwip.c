@@ -15,6 +15,8 @@
 #include "lwip/inet_chksum.h"
 #include "lwip/init.h"
 #include "lwip/netif.h"
+#include "lwip/ethip6.h"
+#include "lwip/ip6_addr.h"
 #include "lwip/pbuf.h"
 #include "lwip/raw.h"
 #include "lwip/timeouts.h"
@@ -186,11 +188,13 @@ static err_t stack_netif_init(struct netif *netif) {
   netif->name[0] = 'e';
   netif->name[1] = 'n';
   netif->output = etharp_output;
+  netif->output_ip6 = ethip6_output;
   netif->linkoutput = stack_linkoutput;
   netif->hwaddr_len = ETHER_ADDR_LEN;
   memmove(netif->hwaddr, ifp->if_lladdr, ETHER_ADDR_LEN);
   netif->mtu = (u16_t)ifp->if_mtu;
-  netif->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
+  netif->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET |
+                 NETIF_FLAG_MLD6;
   return ERR_OK;
 }
 
@@ -212,13 +216,29 @@ static void route_default(void) {
     netif_set_default(&stack_ifs->netif);
 }
 
+// lwIP writes IPv6 in upper case; the tools and the rest of us use lower
+static void print6(struct ifnet *ifp, const ip6_addr_t *addr) {
+  char text[48];
+  int i;
+
+  ip6addr_ntoa_r(addr, text, sizeof(text));
+  for (i = 0; text[i] != 0; i++)
+    if (text[i] >= 'A' && text[i] <= 'F')
+      text[i] += 'a' - 'A';
+  printf("%s: inet6 %s/64\n", ifp->if_xname, text);
+}
+
 static void stack_status(struct netif *netif) {
   struct ifnet *ifp = netif->state;
   const ip4_addr_t *a = netif_ip4_addr(netif), *g = netif_ip4_gw(netif);
   uint32_t mask = lwip_ntohl(ip4_addr_get_u32(netif_ip4_netmask(netif)));
-  int bits = 0;
+  int bits = 0, i;
 
   route_default();
+  // a prefix of /64 is what lwIP gives IPv6 addresses
+  for (i = 0; i < LWIP_IPV6_NUM_ADDRESSES; i++)
+    if (ip6_addr_isvalid(netif_ip6_addr_state(netif, i)))
+      print6(ifp, netif_ip6_addr(netif, i));
   if (ip4_addr_isany(a))
     return;
   while (mask & 0x80000000u) {
@@ -245,6 +265,10 @@ void net_stack_attach(struct ifnet *ifp) {
     free(s, M_DEVBUF);
     return;
   }
+  // the zone of a link-local address is the interface, as if_index is
+  s->netif.num = (u8_t)(ifp->if_index - 1);
+  netif_create_ip6_linklocal_address(&s->netif, 1);
+  netif_set_ip6_autoconfig_enabled(&s->netif, 1);
   *stack_ifs_tail = s;
   stack_ifs_tail = &s->next;
   netif_set_status_callback(&s->netif, stack_status);
@@ -254,6 +278,7 @@ void net_stack_attach(struct ifnet *ifp) {
   if (dhcp_start(&s->netif) != ERR_OK)
     printf("%s: DHCP did not start\n", ifp->if_xname);
   route_default();
+  stack_status(&s->netif);
   __atomic_store_n(&ifp->if_stack, &s->netif, __ATOMIC_RELEASE);
   net_leave();
 }
@@ -289,6 +314,7 @@ static void put4(uint8 *out, const ip4_addr_t *a) {
 
 void net_stack_ifinfo(struct ifnet *ifp, struct fnu_ifinfo *e) {
   struct netif *n = __atomic_load_n(&ifp->if_stack, __ATOMIC_ACQUIRE);
+  int i;
 
   if (n == 0)
     return;
@@ -300,6 +326,21 @@ void net_stack_ifinfo(struct ifnet *ifp, struct fnu_ifinfo *e) {
     e->flags |= FNU_IFF_DHCP;
   if (netif_default == n)
     e->flags |= FNU_IFF_DEFAULT;
+  for (i = 0; i < LWIP_IPV6_NUM_ADDRESSES; i++) {
+    const ip6_addr_t *a = netif_ip6_addr(n, i);
+    int j, taken = 0;
+
+    if (!ip6_addr_isvalid(netif_ip6_addr_state(n, i)))
+      continue;
+    if (ip6_addr_islinklocal(a)) {
+      memmove(e->linklocal6, a->addr, 16);
+      continue;
+    }
+    for (j = 0; j < 16; j++)
+      taken |= e->address6[j];
+    if (!taken)
+      memmove(e->address6, a->addr, 16);
+  }
   net_leave();
 }
 
@@ -503,11 +544,30 @@ void net_init(void) {
 
 static void endpoint_from(struct fnu_network_endpoint *ep, const ip_addr_t *addr,
                           u16_t port) {
-  put4(ep->address, ip_2_ip4(addr));
+  memset(ep, 0, sizeof(*ep));
   ep->port = port;
+  if (IP_IS_V6(addr)) {
+    ep->family = FNU_NET_INET6;
+    memmove(ep->address, ip_2_ip6(addr)->addr, 16);
+    ep->scope_id = ip6_addr_zone(ip_2_ip6(addr));
+    return;
+  }
+  ep->family = FNU_NET_INET;
+  put4(ep->address, ip_2_ip4(addr));
 }
 
+// the endpoint's family decides the address type of the pcb call
 static void endpoint_to(const struct fnu_network_endpoint *ep, ip_addr_t *addr) {
+  memset(addr, 0, sizeof(*addr));
+  if (ep->family == FNU_NET_INET6) {
+    IP_SET_TYPE(addr, IPADDR_TYPE_V6);
+    memmove(ip_2_ip6(addr)->addr, ep->address, 16);
+    ip6_addr_clear_zone(ip_2_ip6(addr));
+    if (ep->scope_id != 0 && ep->scope_id < 256)
+      ip6_addr_set_zone(ip_2_ip6(addr), (u8_t)ep->scope_id);
+    return;
+  }
+  IP_SET_TYPE(addr, IPADDR_TYPE_V4);
   IP_ADDR4(addr, ep->address[0], ep->address[1], ep->address[2],
            ep->address[3]);
 }
@@ -553,12 +613,14 @@ static u8_t so_raw_input(void *arg, struct raw_pcb *pcb, struct pbuf *p,
   return 0;
 }
 
-int proninx_dgram_open(struct dgram_sock **out) {
+int proninx_dgram_open(struct dgram_sock **out, int family) {
   struct dgram_sock *u = malloc(sizeof(*u), M_DEVBUF, M_WAITOK | M_ZERO);
 
   u->tail = &u->head;
   net_enter();
-  if ((u->pcb = udp_new()) == 0) {
+  // the pcb's address type is the socket's, V4 unless it asked for IPv6
+  if ((u->pcb = udp_new_ip_type(family == FNU_NET_INET6 ? IPADDR_TYPE_V6
+                                                        : IPADDR_TYPE_V4)) == 0) {
     net_leave();
     free(u, M_DEVBUF);
     return -FNU_ERR_NOBUFFERS;
@@ -635,7 +697,20 @@ int proninx_dgram_connect(struct dgram_sock *u, const struct fnu_network_endpoin
 
 static struct netif *onlink(const ip_addr_t *dst) {
   struct netif *n;
+  int i;
 
+  if (IP_IS_V6(dst)) {
+    // ::1 matches the loopback interface's own address
+    NETIF_FOREACH(n) {
+      if (!netif_is_up(n))
+        continue;
+      for (i = 0; i < LWIP_IPV6_NUM_ADDRESSES; i++)
+        if (ip6_addr_isvalid(netif_ip6_addr_state(n, i)) &&
+            ip6_addr_net_eq(ip_2_ip6(dst), netif_ip6_addr(n, i)))
+          return n;
+    }
+    return 0;
+  }
   NETIF_FOREACH(n)
   if (netif_is_up(n) && !ip4_addr_isany_val(*netif_ip4_addr(n)) &&
       ip4_addr_net_eq(ip_2_ip4(dst), netif_ip4_addr(n), netif_ip4_netmask(n)))
@@ -651,7 +726,7 @@ int proninx_dgram_sendto(struct dgram_sock *u, const void *buffer, uint length,
   ip_addr_t address;
   err_t result;
 
-  if (length > 0xffff - 8 - 20)
+  if (length > 0xffffu)
     return -FNU_ERR_MSGTOOBIG;
   net_enter();
   packet = pbuf_alloc(u->raw != 0 ? PBUF_IP : PBUF_TRANSPORT, (u16_t)length, PBUF_RAM);
@@ -663,8 +738,19 @@ int proninx_dgram_sendto(struct dgram_sock *u, const void *buffer, uint length,
   }
   if (endpoint != 0)
     endpoint_to(endpoint, &address);
-  else
-    ip_addr_copy(address, u->raw != 0 ? u->raw->remote_ip : u->pcb->remote_ip);
+  else if (u->raw != 0)
+    ip_addr_copy(address, u->raw->remote_ip);
+  else {
+    ip_addr_t *remote = &u->pcb->remote_ip;
+
+    ip_addr_copy(address, *remote);
+  }
+  // an IPv6 header is 20 bytes longer than an IPv4 one
+  if (length > (uint)(0xffff - 8 - (IP_IS_V6(&address) ? 40 : 20))) {
+    pbuf_free(packet);
+    net_leave();
+    return -FNU_ERR_MSGTOOBIG;
+  }
   if (dontroute && (n = onlink(&address)) == 0)
     result = ERR_RTE;
   else if (u->raw != 0 && n != 0)
@@ -1479,7 +1565,7 @@ u32_t proninx_tcp_isn(const ip_addr_t *local_ip, u16_t local_port,
   static int have_secret;
   struct {
     u16_t fport, lport;
-    u32_t faddr, laddr;
+    uchar faddr[16], laddr[16];
   } tuple;
   uint64_t h;
 
@@ -1490,8 +1576,15 @@ u32_t proninx_tcp_isn(const ip_addr_t *local_ip, u16_t local_port,
   memset(&tuple, 0, sizeof(tuple));
   tuple.fport = remote_port;
   tuple.lport = local_port;
-  tuple.faddr = ip4_addr_get_u32(ip_2_ip4(remote_ip));
-  tuple.laddr = ip4_addr_get_u32(ip_2_ip4(local_ip));
+  // IPv4 fills the first four bytes, IPv6 all sixteen
+  if (IP_IS_V6(remote_ip))
+    memmove(tuple.faddr, ip_2_ip6(remote_ip)->addr, 16);
+  else
+    memmove(tuple.faddr, ip_2_ip4(remote_ip), 4);
+  if (IP_IS_V6(local_ip))
+    memmove(tuple.laddr, ip_2_ip6(local_ip)->addr, 16);
+  else
+    memmove(tuple.laddr, ip_2_ip4(local_ip), 4);
   h = siphash24(secret, &tuple, sizeof(tuple));
   return (u32_t)(h ^ h >> 32) + (u32_t)(uptime_ns() / 4000);
 }

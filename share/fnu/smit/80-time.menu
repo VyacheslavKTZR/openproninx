@@ -1,0 +1,15 @@
+menu time
+title Date and time
+
+item Show the date and the time
+run date
+
+item Show the date in UTC
+run date -u
+
+item Set the clock
+help The kernel also writes the hardware clock. The form is YYYYMMDDhhmm.
+ask Time [YYYYMMDDhhmm]
+confirm Set the clock to that time?
+run date {Time}
+endmenu

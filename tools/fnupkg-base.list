@@ -35,5 +35,6 @@ reboot
 zzz
 sync
 services
+fnusmit
 ssh
 ssh-keygen

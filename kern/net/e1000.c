@@ -789,7 +789,9 @@ static int em_init(struct em_softc *sc) {
   em_init_tx_unit(sc);
   e1000_update_mc_addr_list(hw, 0, 0);
   em_init_rx_unit(sc);
-  E1000_WRITE_REG(hw, E1000_RCTL, E1000_READ_REG(hw, E1000_RCTL) & ~(E1000_RCTL_UPE | E1000_RCTL_MPE));
+  // all multicast, so IPv6 neighbor discovery and router advertisements arrive
+  E1000_WRITE_REG(hw, E1000_RCTL,
+                  (E1000_READ_REG(hw, E1000_RCTL) & ~E1000_RCTL_UPE) | E1000_RCTL_MPE);
   e1000_clear_hw_cntrs_base_generic(hw);
   if (hw->mac.type == e1000_82574) {
     u32 tmp = E1000_READ_REG(hw, E1000_CTRL_EXT);

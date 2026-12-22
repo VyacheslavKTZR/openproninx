@@ -1,0 +1,41 @@
+menu users
+title User accounts and groups
+
+item List the accounts
+view /etc/passwd
+
+item List the groups
+view /etc/group
+
+item Who is logged in
+run who
+
+item Add a user
+help useradd makes the home directory and the account in /etc/passwd.
+ask Login [Login]
+ask Full name [Full name]
+run useradd -m -c {Full name} {Login}
+
+item Remove a user
+confirm Remove the account and its home directory?
+ask Login [Login]
+run userdel -r {Login}
+
+item Set the full name of a user
+ask Login [Login]
+ask Full name [Full name]
+run usermod -c {Full name} {Login}
+
+item Change a password
+ask Login [Login]
+run passwd {Login}
+
+item Add a group
+ask Group [Group]
+run groupadd {Group}
+
+item Remove a group
+confirm Remove the group?
+ask Group [Group]
+run groupdel {Group}
+endmenu

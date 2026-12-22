@@ -707,7 +707,14 @@ struct fnu_fkeyarg {
 #define FNU_KEYCHAR(c) ((c) & 0x00ffffff)
 #define FNU_KEYFLAGS(c) ((c) & ~0x00ffffff)
 
-struct fnu_network_endpoint { uint8 address[4]; uint16 port; };
+// family is FNU_NET_INET (the low 4 bytes of address) or FNU_NET_INET6
+// (all 16 bytes); scope_id zones a link-local address, 0 for none
+struct fnu_network_endpoint {
+  uint8 family;
+  uint8 address[16];
+  uint16 port;
+  uint32 scope_id;
+};
 
 struct fnu_ifconfig {
   char name[16];
@@ -740,6 +747,8 @@ struct fnu_ifinfo {
   uint8 _pad1[4];
   uint64 ipackets, ibytes, iqdrops;
   uint64 opackets, obytes, oerrors;
+  uint8 address6[16];   // first valid global IPv6 address, zero if none
+  uint8 linklocal6[16]; // the link-local IPv6 address, zero if none
 };
 
 // mmap(2)
@@ -903,6 +912,16 @@ struct fnu_inetaddr {
   uint16 port; // network order
   uint8 addr[4];
   uint8 zero[8];
+};
+
+// the layout of sockaddr_in6
+struct fnu_inet6addr {
+  uint8 len;
+  uint8 family;
+  uint16 port; // network order
+  uint32 flowinfo;
+  uint8 addr[16];
+  uint32 scope_id;
 };
 
 #define FNU_RECV_PEEK 0x01

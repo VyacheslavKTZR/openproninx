@@ -1,0 +1,40 @@
+menu system
+title System and hardware
+
+item Show the summary of the machine
+run fnufetch
+
+item Show the kernel and the machine name
+run uname -a
+
+item Show the running processes
+run ps -ax
+
+item Show the boot messages
+run dmesg
+
+item Show the host name
+run hostname
+
+item Set the host name
+ask Name [Host name]
+run hostname {Name}
+
+item Show the devices
+run ls /dev
+
+item Show the volumes
+run df
+
+item Sleep the machine
+confirm Sleep now?
+run zzz
+
+item Reboot the machine
+confirm Reboot now?
+run reboot
+
+item Power off the machine
+confirm Power off now?
+run poweroff
+endmenu

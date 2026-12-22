@@ -1,0 +1,39 @@
+menu storage
+title Storage and volumes
+
+item Show the free space
+run df -h
+
+item Show the configured filesystems
+view /etc/filesystems
+
+item Mount everything in /etc/filesystems
+run mount -a
+
+item Mount a device
+ask Device [Device (/dev/wd0p1)]
+ask Directory [Directory (/mnt)]
+run mount {Device} {Directory}
+
+item Unmount a directory
+confirm Unmount it?
+ask Directory [Directory]
+run umount {Directory}
+
+item Show the swap space
+run swapctl -l
+
+item Add a swap device
+ask Device [Device (/dev/part-by-label/fnu-swap)]
+run swapctl -a {Device}
+
+item Remove the swap device
+confirm Remove the swap device?
+ask Device [Device]
+run swapctl -d {Device}
+
+item Check a filesystem
+confirm Check it now? It must not be mounted.
+ask Device [Device (/dev/wd0p1)]
+run fsck {Device}
+endmenu

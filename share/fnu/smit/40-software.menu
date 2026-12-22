@@ -1,0 +1,37 @@
+menu software
+title Software packages
+
+item List the installed packages
+run fnupkg list
+
+item Fetch the indexes of the repositories
+run fnupkg update
+
+item Search for a package
+ask Pattern [Part of the name]
+run fnupkg search {Pattern}
+
+item Show the details of a package
+ask Name [Package name]
+run fnupkg info {Name}
+
+item Install a package
+ask Name [Package name, or the path of a .fpkg]
+run fnupkg install {Name}
+
+item Remove a package
+confirm Remove the package?
+ask Name [Package name]
+run fnupkg remove {Name}
+
+item Upgrade the installed packages
+confirm Upgrade everything that has a newer version?
+run fnupkg upgrade
+
+item Check the files of a package
+ask Name [Package name]
+run fnupkg check {Name}
+
+item List the configured repositories
+run fnupkg repo list
+endmenu

@@ -75,6 +75,7 @@ This licensing policy is intentional and applies to the project as a whole.
 * [`doc/THIRD_PARTY_NOTICES.md`](doc/THIRD_PARTY_NOTICES.md): Third-party software and license notices.
 * [`doc/ACPI.md`](doc/ACPI.md): ACPI, sleep, hibernation and the TPM.
 * [`doc/INIT.md`](doc/INIT.md): init, the service supervisor and boot steps.
+* [`doc/SMIT.md`](doc/SMIT.md): `fnusmit`, the menu over the system's tools, and its menu file format.
 * [`SECURITY.md`](SECURITY.md): what the development image does and does not protect.
 
 ---

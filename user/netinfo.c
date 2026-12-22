@@ -2,6 +2,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <fnu/sys.h>
 
 static const char *link_name(int link) {
@@ -17,6 +20,22 @@ static const char *link_name(int link) {
   }
 }
 
+static int zero6(const uint8_t *a) {
+  int i;
+
+  for (i = 0; i < 16; i++)
+    if (a[i] != 0)
+      return 0;
+  return 1;
+}
+
+static void show6(const uint8_t *a) {
+  char text[INET6_ADDRSTRLEN];
+
+  if (inet_ntop(AF_INET6, a, text, sizeof(text)) != 0)
+    printf("\tinet6 %s/64\n", text);
+}
+
 static void show(const struct fnu_ifinfo *e) {
   printf("%s: index %u mtu %u link %s", e->name, e->index, e->mtu,
          link_name(e->link));
@@ -30,6 +49,10 @@ static void show(const struct fnu_ifinfo *e) {
          e->gateway[0], e->gateway[1], e->gateway[2], e->gateway[3],
          (e->flags & FNU_IFF_DHCP) ? " leased" : "",
          (e->flags & FNU_IFF_DEFAULT) ? " default" : "");
+  if (!zero6(e->linklocal6))
+    show6(e->linklocal6);
+  if (!zero6(e->address6))
+    show6(e->address6);
   printf("\tin %lu packets %lu bytes %lu dropped, out %lu packets %lu bytes "
          "%lu errors\n",
          (unsigned long)e->ipackets, (unsigned long)e->ibytes,

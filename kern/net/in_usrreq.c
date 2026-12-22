@@ -11,6 +11,7 @@
 #define SOCKET_FOREVER 0x7fffffffu
 #define SOCKET_CONNECT 10000
 #define UDP_MAXDGRAM (0xffff - 8 - 20)
+#define UDP_MAXDGRAM6 (0xffff - 8 - 40)
 
 // zero is no timeout
 static uint sotimeo(uint ms) { return ms != 0 ? ms : SOCKET_FOREVER; }
@@ -21,11 +22,22 @@ struct inpcb {
   struct fnu_network_endpoint peer;
   int haspeer;
   int reuse;
+  int family; // FNU_NET_INET or FNU_NET_INET6
 };
 
 static void addr_of(const struct fnu_network_endpoint *ep, struct sockaddr_any *a) {
   struct fnu_inetaddr *out = &a->in;
+  struct fnu_inet6addr *out6 = &a->in6;
 
+  if (ep->family == FNU_NET_INET6) {
+    memset(out6, 0, sizeof(*out6));
+    out6->len = sizeof(*out6);
+    out6->family = FNU_NET_INET6;
+    out6->port = (uint16)((ep->port >> 8) | (ep->port << 8));
+    memmove(out6->addr, ep->address, 16);
+    out6->scope_id = ep->scope_id;
+    return;
+  }
   memset(out, 0, sizeof(*out));
   out->len = sizeof(*out);
   out->family = FNU_NET_INET;
@@ -33,11 +45,24 @@ static void addr_of(const struct fnu_network_endpoint *ep, struct sockaddr_any *
   memmove(out->addr, ep->address, 4);
 }
 
-static int endpoint_of(const struct sockaddr_any *a, struct fnu_network_endpoint *out) {
-  if (a->sa.family != FNU_NET_INET)
+// the socket's family says which address a sockaddr carries
+static int endpoint_of(const struct sockaddr_any *a, struct fnu_network_endpoint *out,
+                       int family) {
+  memset(out, 0, sizeof(*out));
+  if (a->sa.family != family)
     return FNU_ERR_NOFAMILY;
+  if (family == FNU_NET_INET6) {
+    if (a->sa.len < __offsetof(struct fnu_inet6addr, addr) + 16)
+      return FNU_ERR_INVALID;
+    out->family = FNU_NET_INET6;
+    memmove(out->address, a->in6.addr, 16);
+    out->port = (uint16)((a->in6.port >> 8) | (a->in6.port << 8));
+    out->scope_id = a->sa.len >= sizeof(struct fnu_inet6addr) ? a->in6.scope_id : 0;
+    return 0;
+  }
   if (a->sa.len < __offsetof(struct fnu_inetaddr, zero))
     return FNU_ERR_INVALID;
+  out->family = FNU_NET_INET;
   memmove(out->address, a->in.addr, 4);
   out->port = (uint16)((a->in.port >> 8) | (a->in.port << 8));
   return 0;
@@ -53,11 +78,12 @@ static int in_attach(struct socket *so) {
   }
   r = so->type == FNU_SOCKET_STREAM ? proninx_tcp_open(&inp->tcp)
       : so->type == FNU_SOCKET_RAW  ? proninx_dgram_raw_open(&inp->dgram, so->protocol)
-                                    : proninx_dgram_open(&inp->dgram);
+                                    : proninx_dgram_open(&inp->dgram, so->domain);
   if (r < 0) {
     free(inp, M_FILE);
     return -r;
   }
+  inp->family = so->domain;
   so->pcb = inp;
   return 0;
 }
@@ -77,7 +103,7 @@ static int in_bind(struct socket *so, const struct sockaddr_any *a) {
   struct fnu_network_endpoint ep;
   int error;
 
-  if ((error = endpoint_of(a, &ep)) != 0)
+  if ((error = endpoint_of(a, &ep, inp->family)) != 0)
     return error;
   return -(inp->tcp != 0 ? proninx_tcp_bind(inp->tcp, &ep)
                          : proninx_dgram_bind(inp->dgram, &ep));
@@ -96,7 +122,7 @@ static int in_connect(struct socket *so, const struct sockaddr_any *a, int nonbl
   struct fnu_network_endpoint ep;
   int error;
 
-  if ((error = endpoint_of(a, &ep)) != 0)
+  if ((error = endpoint_of(a, &ep, inp->family)) != 0)
     return error;
   if (inp->dgram != 0) {
     if ((error = proninx_dgram_connect(inp->dgram, &ep)) < 0)
@@ -129,6 +155,7 @@ static int in_accept(struct socket *so, int nonblock, struct socket **out) {
   ns = soalloc(so->domain, so->type, so->usrreqs);
   ninp = malloc(sizeof(*ninp), M_FILE, M_WAITOK | M_ZERO);
   ninp->tcp = t;
+  ninp->family = so->domain;
   ns->pcb = ninp;
   *out = ns;
   return 0;
@@ -163,9 +190,9 @@ static int in_send(struct socket *so, struct uio *uio, const struct sockaddr_any
     return -FNU_ERR_INVALID;
   }
   if (inp->dgram != 0) {
-    if (want > UDP_MAXDGRAM)
+    if (want > (inp->family == FNU_NET_INET6 ? UDP_MAXDGRAM6 : UDP_MAXDGRAM))
       return -FNU_ERR_MSGTOOBIG;
-    if (to != 0 && (n = endpoint_of(to, &ep)) != 0)
+    if (to != 0 && (n = endpoint_of(to, &ep, inp->family)) != 0)
       return -n;
     if (to == 0 && !inp->haspeer)
       return -FNU_ERR_NEEDADDRESS;
@@ -282,7 +309,8 @@ static int64_t in_avail(struct socket *so, int write, int *eof) {
   if (inp->tcp != 0)
     return proninx_tcp_avail(inp->tcp, write, eof);
   *eof = 0;
-  return write ? UDP_MAXDGRAM : proninx_dgram_avail(inp->dgram);
+  return write ? (inp->family == FNU_NET_INET6 ? UDP_MAXDGRAM6 : UDP_MAXDGRAM)
+               : proninx_dgram_avail(inp->dgram);
 }
 
 static int in_name(struct socket *so, struct sockaddr_any *a, int peer) {
@@ -300,6 +328,12 @@ static int in_name(struct socket *so, struct sockaddr_any *a, int peer) {
     ep = inp->peer;
   } else if ((r = proninx_dgram_local(inp->dgram, &ep)) < 0)
     return -r;
+  // an unbound socket's address is any, and the socket's family names it
+  if (inp->family == FNU_NET_INET6 && ep.family != FNU_NET_INET6) {
+    memset(ep.address, 0, sizeof(ep.address));
+    ep.family = FNU_NET_INET6;
+    ep.scope_id = 0;
+  }
   addr_of(&ep, a);
   return 0;
 }

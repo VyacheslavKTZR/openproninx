@@ -1,0 +1,43 @@
+menu network
+title Network and interfaces
+
+item Show the interfaces and their addresses
+help netinfo lists every interface, its link state, address, and counters.
+run netinfo
+
+item Ask for a DHCP lease
+ask Interface [Interface (em0, re0, vtnet0)]
+run netconfig {Interface} dhcp
+
+item Set a static IPv4 address
+ask Interface [Interface (em0, re0, vtnet0)]
+ask Address [Address]
+ask Netmask [Netmask]
+ask Gateway [Gateway]
+run netconfig {Interface} {Address} {Netmask} {Gateway}
+
+item Set a static IPv4 address and a DNS server
+ask Interface [Interface (em0, re0, vtnet0)]
+ask Address [Address]
+ask Netmask [Netmask]
+ask Gateway [Gateway]
+ask DNS [DNS server]
+run netconfig {Interface} {Address} {Netmask} {Gateway} {DNS}
+
+item Show the DNS servers
+run sysctl net.inet.dns.servers
+
+item Ping a host
+ask Host [Host]
+run ping -c 4 {Host}
+
+item Look up a name
+ask Name [Name]
+run resolve {Name}
+
+item Send a message to an echo server
+ask Address [Address]
+ask Port [Port]
+ask Message [Message]
+run netecho {Port} {Address} {Message}
+endmenu

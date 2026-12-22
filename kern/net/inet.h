@@ -14,7 +14,7 @@ struct dgram {
   struct fnu_network_endpoint peer;
   char data[];
 };
-int proninx_dgram_open(struct dgram_sock **);
+int proninx_dgram_open(struct dgram_sock **, int family);
 int proninx_dgram_raw_open(struct dgram_sock **, int protocol);
 int64_t proninx_dgram_avail(struct dgram_sock *u);
 int64_t proninx_tcp_avail(struct tcp_sock *t, int write, int *eof);

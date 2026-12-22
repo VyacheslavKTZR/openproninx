@@ -1,0 +1,48 @@
+# FNU System Management Interface Tool
+#
+# One menu per block. A file may add items to a menu another file made: the
+# program puts them together by name.
+#
+#   menu NAME          start a menu
+#   title TEXT         its heading
+#   item LABEL         start an item; the lines below belong to it
+#     help TEXT        what the item does (shown before it runs)
+#     confirm TEXT     ask first; only y or Y goes on
+#     ask VAR [TEXT]   read a line into VAR
+#     run COMMAND      run it with /usr/bin/sh -c; {VAR} is a quoted answer
+#     goto NAME        open another menu
+#     view PATH        print a file; {VAR} is the answer itself
+#   endmenu            end the menu
+#
+# Lines that start with # are comments.
+
+menu main
+title FNU System Management
+
+item Network and interfaces
+goto network
+
+item User accounts and groups
+goto users
+
+item Services
+goto services
+
+item Software packages
+goto software
+
+item Storage and volumes
+goto storage
+
+item System and hardware
+goto system
+
+item Kernel tunables
+goto kernel
+
+item Date and time
+goto time
+
+item Logs
+goto logs
+endmenu

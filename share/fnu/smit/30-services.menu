@@ -1,0 +1,36 @@
+menu services
+title Services
+
+item List the services and their state
+run services
+
+item Show one service in detail
+ask Name [Service name]
+run services status {Name}
+
+item Start a service
+ask Name [Service name]
+run services start {Name}
+
+item Stop a service
+confirm Stop the service?
+ask Name [Service name]
+run services stop {Name}
+
+item Restart a service
+ask Name [Service name]
+run services restart {Name}
+
+item Enable a service at boot
+ask Name [Service name]
+run services enable {Name}
+
+item Disable a service at boot
+confirm Keep the service from starting at boot?
+ask Name [Service name]
+run services disable {Name}
+
+item Show the log of a service
+ask Name [Service name]
+run services log {Name}
+endmenu

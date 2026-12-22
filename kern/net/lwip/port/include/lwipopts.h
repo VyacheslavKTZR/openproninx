@@ -8,8 +8,11 @@
 #define LWIP_UDP 1
 #define LWIP_RAW 1
 #define LWIP_IPV4 1
-#define LWIP_IPV6 0
+#define LWIP_IPV6 1
+#define LWIP_IPV6_ND 1
+#define LWIP_IPV6_AUTOCONFIG 1
 #define LWIP_ICMP 1
+#define LWIP_ICMP6 1
 #define LWIP_DHCP 1
 #define LWIP_ACD 0
 #define LWIP_DHCP_DOES_ACD_CHECK 0

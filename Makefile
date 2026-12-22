@@ -81,7 +81,12 @@ UEFI_ASM_SRCS=boot/uefi/tramp.S
 KERN_SRCS!=cd ${.CURDIR} && find kern -type f -name '*.c' -print
 KERN_ASM_SRCS=kern/entry.S kern/swtch.S kern/trapasm.S kern/vectors.S \
 	kern/sigtramp.S kern/msrtry.S kern/copy.S kern/acpi/wakeup.S kern/setjmp.S
-LWIP_SRCS=third_party/lwip/src/core/def.c third_party/lwip/src/core/dns.c third_party/lwip/src/core/init.c third_party/lwip/src/core/inet_chksum.c third_party/lwip/src/core/ip.c third_party/lwip/src/core/mem.c third_party/lwip/src/core/memp.c third_party/lwip/src/core/netif.c third_party/lwip/src/core/pbuf.c third_party/lwip/src/core/raw.c third_party/lwip/src/core/stats.c third_party/lwip/src/core/sys.c third_party/lwip/src/core/tcp.c third_party/lwip/src/core/tcp_in.c third_party/lwip/src/core/tcp_out.c third_party/lwip/src/core/timeouts.c third_party/lwip/src/core/udp.c third_party/lwip/src/core/ipv4/dhcp.c third_party/lwip/src/core/ipv4/etharp.c third_party/lwip/src/core/ipv4/icmp.c third_party/lwip/src/core/ipv4/igmp.c third_party/lwip/src/core/ipv4/ip4.c third_party/lwip/src/core/ipv4/ip4_addr.c third_party/lwip/src/core/ipv4/ip4_frag.c third_party/lwip/src/netif/ethernet.c
+LWIP_SRCS=third_party/lwip/src/core/def.c third_party/lwip/src/core/dns.c third_party/lwip/src/core/init.c third_party/lwip/src/core/inet_chksum.c third_party/lwip/src/core/ip.c third_party/lwip/src/core/mem.c third_party/lwip/src/core/memp.c third_party/lwip/src/core/netif.c third_party/lwip/src/core/pbuf.c third_party/lwip/src/core/raw.c third_party/lwip/src/core/stats.c third_party/lwip/src/core/sys.c third_party/lwip/src/core/tcp.c third_party/lwip/src/core/tcp_in.c third_party/lwip/src/core/tcp_out.c third_party/lwip/src/core/timeouts.c third_party/lwip/src/core/udp.c third_party/lwip/src/core/ipv4/dhcp.c third_party/lwip/src/core/ipv4/etharp.c third_party/lwip/src/core/ipv4/icmp.c third_party/lwip/src/core/ipv4/igmp.c third_party/lwip/src/core/ipv4/ip4.c third_party/lwip/src/core/ipv4/ip4_addr.c third_party/lwip/src/core/ipv4/ip4_frag.c \
+	third_party/lwip/src/core/ipv6/dhcp6.c third_party/lwip/src/core/ipv6/ethip6.c \
+	third_party/lwip/src/core/ipv6/icmp6.c third_party/lwip/src/core/ipv6/inet6.c \
+	third_party/lwip/src/core/ipv6/ip6.c third_party/lwip/src/core/ipv6/ip6_addr.c \
+	third_party/lwip/src/core/ipv6/ip6_frag.c third_party/lwip/src/core/ipv6/mld6.c \
+	third_party/lwip/src/core/ipv6/nd6.c third_party/lwip/src/netif/ethernet.c
 # zlib, Z_SOLO
 ZLIB_SRCS=third_party/zlib/adler32.c third_party/zlib/deflate.c third_party/zlib/inffast.c third_party/zlib/inflate.c third_party/zlib/inftrees.c third_party/zlib/trees.c third_party/zlib/zutil.c
 ZLIB_CFLAGS=-DZ_SOLO -DNO_GZIP -Ithird_party/zlib
@@ -547,7 +552,7 @@ ${OBJDIR}/${src:R}: ${src} ${USER_CRT} ${LIBS.${src:T:R}:@l@${LIB_${l}}@} ${LIBC
 .endfor
 
 SETUID_BINS=chpass doas passwd ping su
-BIN_LINKS=[=test sha224=cksum sha256=cksum sha384=cksum sha512=cksum whereis=which machine=arch uptime=w groups=id whoami=id egrep=grep fgrep=grep zgrep=grep zegrep=grep zfgrep=grep chgrp=chmod chown=chmod chflags=chmod halt=reboot hibernate=zzz adduser=useradd groupdel=groupadd groupmod=groupadd chsh=chpass chfn=chpass man=fnuman poweroff=reboot health=services tar=pax cpio=pax mkfifo=mknod ex=vi od=hexdump uncompress=compress zcat=compress gzip=compress gunzip=compress gzcat=compress fpkg=fnupkg
+BIN_LINKS=[=test sha224=cksum sha256=cksum sha384=cksum sha512=cksum whereis=which machine=arch uptime=w groups=id whoami=id egrep=grep fgrep=grep zgrep=grep zegrep=grep zfgrep=grep chgrp=chmod chown=chmod chflags=chmod halt=reboot hibernate=zzz adduser=useradd groupdel=groupadd groupmod=groupadd chsh=chpass chfn=chpass man=fnuman poweroff=reboot health=services smit=fnusmit tar=pax cpio=pax mkfifo=mknod ex=vi od=hexdump uncompress=compress zcat=compress gzip=compress gunzip=compress gzcat=compress fpkg=fnupkg
 # names that stay in the image (everything else is a .fpkg in the local repo)
 BASE_LIST=${.CURDIR}/tools/fnupkg-base.list
 # built as .fpkg only — not installed in the image (fnupkg install)
@@ -649,8 +654,9 @@ SKEL_FILES!=cd ${.CURDIR} && find etc/skel -type f -print
 ROOT_TREE=${OBJDIR}/root
 ROOT_UUID=${OBJDIR}/root.uuid
 KEYMAPS!=cd ${.CURDIR} && find share/vt/keymaps -type f -print
+SMIT_MENUS!=cd ${.CURDIR} && find share/fnu/smit -type f -print
 RC_FILES!=cd ${.CURDIR} && find etc/rc.d -type f -print
-${OBJDIR}/root.stamp: ${INSTALL_BINS} ${INSTALL_TESTS} tests/run ${MKIMG} ${MAKEFILE_DEP} etc/filesystems etc/master.passwd etc/passwd etc/group etc/doas.conf etc/motd etc/profile etc/shrc etc/myname etc/hosts etc/shells etc/rc.conf etc/init.conf etc/users.conf etc/sysctl.conf etc/syslog.conf etc/fnupkg.conf ${RC_FILES} ${SKEL_FILES} ${KEYMAPS} share/misc/units.lib ${BASE_LIST} ${REPO_ONLY_LIST} ${DEMO_PKGS}
+${OBJDIR}/root.stamp: ${INSTALL_BINS} ${INSTALL_TESTS} tests/run ${MKIMG} ${MAKEFILE_DEP} etc/filesystems etc/master.passwd etc/passwd etc/group etc/doas.conf etc/motd etc/profile etc/shrc etc/myname etc/hosts etc/shells etc/rc.conf etc/init.conf etc/users.conf etc/sysctl.conf etc/syslog.conf etc/fnupkg.conf ${RC_FILES} ${SKEL_FILES} ${KEYMAPS} ${SMIT_MENUS} share/misc/units.lib ${BASE_LIST} ${REPO_ONLY_LIST} ${DEMO_PKGS}
 	rm -rf ${ROOT_TREE}
 	mkdir -p ${ROOT_TREE}/usr/bin ${ROOT_TREE}/etc ${ROOT_TREE}/dev ${ROOT_TREE}/mnt ${ROOT_TREE}/data ${ROOT_TREE}/tmp
 	mkdir -p ${ROOT_TREE}/var/run ${ROOT_TREE}/var/log/svc ${ROOT_TREE}/var/tmp ${ROOT_TREE}/var/empty ${ROOT_TREE}/var/db
@@ -708,6 +714,8 @@ ${OBJDIR}/root.stamp: ${INSTALL_BINS} ${INSTALL_TESTS} tests/run ${MKIMG} ${MAKE
 	install -m 0644 ${.CURDIR}/share/vt/keymaps/*.kbd ${.CURDIR}/share/vt/keymaps/INDEX.keymaps ${ROOT_TREE}/usr/share/vt/keymaps/
 	mkdir -p ${ROOT_TREE}/usr/share/misc
 	install -m 0444 ${.CURDIR}/share/misc/units.lib ${ROOT_TREE}/usr/share/misc/units.lib
+	mkdir -p ${ROOT_TREE}/usr/share/fnu/smit
+	install -m 0644 ${.CURDIR}/share/fnu/smit/*.menu ${ROOT_TREE}/usr/share/fnu/smit/
 	touch ${OBJDIR}/root.stamp
 # ramdisk and root partition
 # ROOT_MB is the writable fnu-root (room for packages under /usr);

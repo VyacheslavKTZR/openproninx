@@ -21,6 +21,7 @@ struct sockaddr_any {
       uint8 family;
     } sa;
     struct fnu_inetaddr in;
+    struct fnu_inet6addr in6;
     struct fnu_localaddr un;
     uint8 raw[FNU_NETADDR_MAX + 1];
   };

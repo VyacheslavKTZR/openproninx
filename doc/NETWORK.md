@@ -51,6 +51,24 @@ Raw ICMP sockets (`FNU_SOCKET_RAW`, `FNU_PROTO_ICMP`) deliver datagrams with
 the IP header. Only root can open one. `ping` is setuid root and drops
 privileges after opening it.
 
+## IPv6
+
+IPv6 is on in the same lwIP build as IPv4 (`LWIP_IPV6`, `LWIP_IPV6_ND`,
+`LWIP_IPV6_AUTOCONFIG` in `kern/net/lwip/port/include/lwipopts.h`). Every
+interface makes a link-local address from its MAC address at attach, and a
+global address comes from the router advertisements of a network that sends
+them, so no configuration is needed. QEMU's user-mode network advertises
+`fec0::/64`. Neighbor Discovery, duplicate address detection and MLD are in
+use; the e1000 driver takes all multicast frames so that this traffic arrives.
+
+`netinfo` prints both addresses. An `AF_INET6` socket is an IPv6 socket; it
+does not also take IPv4. A link-local address needs a scope, which is the
+interface index, in `sin6_scope_id`. `inet_pton` and `inet_ntop` handle both
+families. `::1` is the loopback address, on lwIP's own loopback interface.
+
+There is no static IPv6 configuration and no DHCPv6 client. DNS sends only A
+queries, so a name cannot resolve to an IPv6 address. `ping` is IPv4 only.
+
 ## Names
 
 DNS servers come from the DHCP lease or `netconfig` and show up in

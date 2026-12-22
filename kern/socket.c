@@ -33,6 +33,7 @@ static const struct pr_usrreqs *protocol(int domain) {
   case FNU_NET_LOCAL:
     return &unp_usrreqs;
   case FNU_NET_INET:
+  case FNU_NET_INET6:
     return &in_usrreqs;
   default:
     return 0;
@@ -182,8 +183,8 @@ static int protocol_ok(int domain, int type, int protocol) {
   if (type == FNU_SOCKET_RAW)
     return domain == FNU_NET_INET && protocol == FNU_PROTO_ICMP;
   if (protocol == 0)
-    return 1;
-  return domain == FNU_NET_INET &&
+    return domain == FNU_NET_INET || domain == FNU_NET_INET6;
+  return (domain == FNU_NET_INET || domain == FNU_NET_INET6) &&
          ((type == FNU_SOCKET_STREAM && protocol == FNU_PROTO_TCP) ||
           (type == FNU_SOCKET_DATAGRAM && protocol == FNU_PROTO_UDP));
 }

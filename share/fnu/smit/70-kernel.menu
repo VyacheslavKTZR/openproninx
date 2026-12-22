@@ -1,0 +1,22 @@
+menu kernel
+title Kernel tunables
+
+item List every tunable
+run sysctl -a
+
+item Read a tunable
+ask Name [Name (net.inet.tcp.recvspace)]
+run sysctl {Name}
+
+item Set a tunable
+help Some tunables are read only. The kernel keeps the new value until the next boot.
+ask Name [Name (net.inet.tcp.recvspace)]
+ask Value [Value]
+run sysctl {Name}={Value}
+
+item List the tunables of the network
+run sysctl net
+
+item List the tunables of the kernel
+run sysctl kern
+endmenu
