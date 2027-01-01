@@ -84,7 +84,6 @@ static int     setfile(struct stat *, int);
 
 extern char *__progname;
 
-static uid_t myuid;
 static int fflag, iflag;
 static mode_t myumask;
 
@@ -114,7 +113,6 @@ cpmain(int argc, char *argv[])
 
 	fts_options = FTS_NOCHDIR | FTS_PHYSICAL;
 
-	myuid = getuid();
 
 	/* Copy the umask for explicit mode setting. */
 	myumask = umask(0);

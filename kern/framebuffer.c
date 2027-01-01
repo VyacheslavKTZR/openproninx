@@ -22,7 +22,6 @@
 static volatile uchar *pixels;
 static uchar *canvas;
 static uchar *shadow;
-static uint64_t shadow_bytes;
 static const struct console_font *face;
 static const uchar *font;
 static uint font_stride;
@@ -286,7 +285,7 @@ void *framebuffer_virt(void) {
 }
 
 static void buffers_free(void) {
-  contig_free(shadow); shadow = 0; shadow_bytes = 0;
+  contig_free(shadow); shadow = 0;
   contig_free(dirty_lo); dirty_lo = 0;
   contig_free(dirty_hi); dirty_hi = 0;
   contig_free(rendered_cells); rendered_cells = 0;
@@ -315,7 +314,6 @@ static int framebuffer_reshape(int want_shadow) {
     uint64_t need = (uint64_t)pitch * height;
     shadow = contig_alloc(need);
     if (shadow != 0) {
-      shadow_bytes = need;
       memset(shadow, 0, need);
     }
   }

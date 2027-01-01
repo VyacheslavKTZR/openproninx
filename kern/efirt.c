@@ -40,7 +40,6 @@ extern pte_t *kernel_pgdir;
 
 static pte_t *efi_pgdir;
 static uint64_t efi_runtime_phys;
-static uint32_t efi_range_count;
 
 void efirt_init(void) {
   const struct fnu_bootinfo *bi = bootinfo();
@@ -77,7 +76,6 @@ void efirt_init(void) {
     return;
   }
   efi_runtime_phys = bi->efi_runtime_services;
-  efi_range_count = bi->efi_ranges;
 }
 
 void efirt_report(void) {

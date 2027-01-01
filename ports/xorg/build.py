@@ -28,7 +28,7 @@ for directory in (bin_dir, xkb_dir, licenses, headers):
     directory.mkdir(parents=True)
 
 # Only expose the host's X11 protocol and transport headers to the target compiler.
-headers.joinpath('X11').symlink_to(Path('/usr/include/X11'))
+headers.joinpath('X11').symlink_to((base / 'deps/usr/include/X11').resolve() if (base / 'deps/usr/include/X11').is_dir() else Path('/usr/include/X11'))
 for line in (port / 'sources').read_text().splitlines():
     digest, url = line.split()
     archive = cache / Path(url).name

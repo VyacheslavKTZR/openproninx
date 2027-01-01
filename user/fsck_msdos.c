@@ -21,7 +21,6 @@ static int dev;
 static int fix;
 static int preen;
 static int force;
-static int verbose;
 static int problems;
 static void complain(const char *what) {
   printf("fsck_msdos: %s\n", what);
@@ -632,7 +631,7 @@ int main(int argc, char **argv) {
       else if (*o == 'f')
         force = 1;
       else if (*o == 'v')
-        verbose = 1;
+        continue; /* Accepted for compatibility. */
       else
         usage();
     }

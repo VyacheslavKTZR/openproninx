@@ -279,7 +279,7 @@ ok:
 // THE SESSION
 
 static uint32_t rchan, rwin, rmax, lwin;
-static int got_eof, got_close, exit_status = 255, sent_eof;
+static int got_close, exit_status = 255, sent_eof;
 
 static int chan_u8(struct ssh *s, int type) {
   struct sbuf p;
@@ -352,7 +352,6 @@ static int handle_packet(struct ssh *s, int type, struct sbuf *p) {
     return 0;
   }
   case SSH_MSG_CHANNEL_EOF:
-    got_eof = 1;
     return 0;
   case SSH_MSG_CHANNEL_CLOSE:
     got_close = 1;

@@ -1030,8 +1030,6 @@ static int ahci_ident(uint unit, struct fnu_diskinfo *out) {
   return 0;
 }
 
-static int ahci_major;
-
 static uint64_t ahci_unit_size(uint unit) { return ahci_size(unit); }
 
 static uint ahci_maxphys(uint unit) {
@@ -1076,7 +1074,7 @@ static struct driver ahci_driver = {
 
 void ahci_driver_init(void) {
   driver_register(&ahci_driver);
-  ahci_major = blockdev_register(&ahci_blockdrv);
+  blockdev_register(&ahci_blockdrv);
 }
 
 uint64_t ahci_size(uint unit) {
