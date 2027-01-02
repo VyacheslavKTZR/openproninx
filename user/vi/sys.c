@@ -121,6 +121,8 @@ void sys_termraw(void)
 		return;
 	saved_ok = 1;
 	t = saved;
+	t.min = 1;
+	t.time = 0;
 	t.edit &= ~(FNU_TTYEDIT_LINES | FNU_TTYEDIT_SIGNALS | FNU_TTYEDIT_ECHO);
 	fnu_ioctl(0, FNU_TTYSETMODE_FLUSH, (uint64_t) (uintptr_t) &t);
 }

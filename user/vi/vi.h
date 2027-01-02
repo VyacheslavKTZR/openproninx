@@ -133,7 +133,7 @@ void term_window(int row, int cnt);
 int term_rows(void);
 int term_cols(void);
 int term_rowx(void);
-int term_read(int buffered);
+int term_read(int sequence);
 void term_commit(void);
 char *term_seqattr(int att, int old);
 char *term_seqkill(void);

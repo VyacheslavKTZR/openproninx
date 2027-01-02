@@ -277,29 +277,39 @@ static void vi_back(int c)
 		vi_buf[vi_buflen++] = c;
 }
 
-/*
- * Skip known terminal input escape sequences. There are four cases:
- *
- * xterm sequences: \33[A     ...  \33[Z
- *    vt sequences: \33[1~    ...  \33[35~
- *    direct UTF-8: \33[0;1u  ...  \33[1114111;8u
- *                  \33[0;1~  ...  \33[1114111;8~
- */
+/* CSI and application cursor keys may span multiple terminal reads.
+ * Bound the wait after ESC, including incomplete parameter sequences. */
 static int vi_readiseq(void)
 {
 	int k = vi_buflen ? vi_read() : term_read(1);
-	if (k != '[') {
+	int i;
+	if (k != '[' && k != 'O') {
 		vi_back(k);
 		return 0;
 	}
-	k = vi_read();
-	if (k == '[')
-		k = vi_read();
-	if ('A' <= k && k <= 'Z')
-		return 1;
-	while (('0' <= k && k <= '9') || k == ';')
-		k = vi_read();
-	return 1;
+	for (i = 0; i < 32; i++) {
+		k = vi_buflen ? vi_read() : term_read(1);
+		if (k < 0)
+			return -1;
+		if (k == '[' && !i)
+			continue;
+		if (k >= 0x40 && k <= 0x7e)
+			return k;
+		if (k < 0x20)
+			break;
+	}
+	return -1;
+}
+
+static int vi_arrow(int key)
+{
+	switch (key) {
+	case 'A': return 'k';
+	case 'B': return 'j';
+	case 'C': return 'l';
+	case 'D': return 'h';
+	default: return 0;
+	}
 }
 
 /* map cursor horizontal position to terminal column number */
@@ -1281,8 +1291,22 @@ static int vc_insertcmd(void)
 		}
 		return VC_OK;
 	default:
-		if (c == TK_ESC)
-			vi_readiseq();
+		if (c == TK_ESC && (off = vi_readiseq()) != 0) {
+			int row = xrow;
+			switch (vi_arrow(off)) {
+			case 'k': xrow = MAX(0, xrow - 1); break;
+			case 'j': xrow = MIN(lbuf_len(xb) - 1, xrow + 1); break;
+			case 'l': xoff++; break;
+			case 'h': xoff = MAX(0, xoff - 1); break;
+			default: return VC_OK;
+			}
+			/* Lines include the newline. Insert may sit just before it. */
+			xoff = MIN(xoff, MAX(0, uc_slen(lbuf_get(xb, xrow)) - 1));
+			vi_insoff = row == xrow ? MIN(vi_insoff, xoff) : xoff;
+			if (row != xrow)
+				led_reset(&vi_ledins);
+			return VC_OK | VC_ROW;
+		}
 		if (TK_INT(c)) {
 			char *ln = lbuf_get(xb, xrow);
 			if (xai && ln[lbuf_indents(xb, xrow)] == '\n') {
@@ -2103,7 +2127,9 @@ static void vi(void)
 				vc_execute();
 				break;
 			case TK_ESC:
-				vi_readiseq();
+				k = vi_arrow(vi_readiseq());
+				if (k)
+					vi_back(k);
 				continue;
 			default:
 				continue;

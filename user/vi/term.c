@@ -152,12 +152,12 @@ char *term_cmd(int *n)
 	return icmd;
 }
 
-int term_read(int buffered)
+int term_read(int sequence)
 {
 	struct sysfd in = {0, SYS_IN, 0};
 	int n, c;
-	if (!buffered && ibuf_pos >= ibuf_cnt && istd_pos >= istd_cnt) {
-		if (sys_wait(&in, 1, -1) <= 0)
+	if (ibuf_pos >= ibuf_cnt && istd_pos >= istd_cnt) {
+		if (sys_wait(&in, 1, sequence ? 100 : -1) <= 0)
 			return -1;
 		if ((n = sys_read(0, istd, sizeof(istd))) <= 0)
 			return -1;
